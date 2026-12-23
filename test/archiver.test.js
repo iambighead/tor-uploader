@@ -71,4 +71,25 @@ describe('archiveFile', () => {
 
     assert.equal(dest, path.join(archive, 'demo.2.torrent'))
   })
+
+  it('falls back to copy+unlink when rename fails with EXDEV', async (t) => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const src = path.join(watch, 'demo.torrent')
+    await fs.writeFile(src, 'torrent-bytes')
+
+    // Simulate a cross-device rename failure. copyFile/unlink run for real,
+    // so the actual data movement is verified; only rename is stubbed.
+    const exdev = Object.assign(new Error('cross-device link'), { code: 'EXDEV' })
+    const rename = t.mock.method(fs, 'rename', async () => {
+      throw exdev
+    })
+
+    const dest = await archiveFile(src, archive)
+
+    assert.equal(rename.mock.callCount(), 1)
+    assert.equal(dest, path.join(archive, 'demo.torrent'))
+    assert.equal(await fs.readFile(dest, 'utf8'), 'torrent-bytes')
+    await assert.rejects(fs.access(src))
+  })
 })
