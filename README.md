@@ -1,5 +1,7 @@
 # tor-uploader
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 Watch a folder for `.torrent` files and automatically add them to a
 [Transmission](https://transmissionbt.com/) server over its RPC API — then
 archive the files so they are never uploaded twice.
@@ -225,4 +227,7 @@ docs/                 design and implementation plan
 
 ## License
 
-MIT
+[MITNC-1.0](LICENSE) — MIT + NO CLAUDE License: MIT-style permissive
+terms for everyone except Anthropic, PBC and its excluded parties.
+Source-available, not OSI open source. See the [LICENSE](LICENSE) file
+for the full text.
