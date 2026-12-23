@@ -193,7 +193,7 @@ journalctl --user -u tor-uploader.service -f
 
 ```bash
 npm install
-npm test        # 39 unit tests via the built-in node:test runner
+npm test        # run the unit tests via the built-in node:test runner
 ```
 
 Layout:
