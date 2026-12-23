@@ -16,13 +16,14 @@ export function isTorrentFile(name) {
 
 /**
  * Watch `watchDir` for .torrent files (inotify via fs.watch, with a
- * polling failsafe), upload each file to Transmission, and archive it
- * on success. Failed uploads stay in the watch folder and are retried
- * on the next poll.
+ * polling failsafe), upload each file to Transmission, and on success
+ * archive it — or delete it when no archive dir is set. Failed uploads
+ * stay in the watch folder and are retried on the next poll.
  *
  * @param {object} opts
  * @param {string} opts.watchDir
- * @param {string} opts.archiveDir
+ * @param {string} [opts.archiveDir] - archive folder; when omitted/empty the
+ *   torrent file is deleted after a successful upload instead of archived
  * @param {{ addTorrent(metainfo: Buffer): Promise<object> }} opts.uploader
  * @param {number} opts.pollMinutes - polling failsafe interval
  * @param {(msg: string) => void} [opts.log] - stdout logger
@@ -48,8 +49,16 @@ export function startWatcher({
     try {
       const metainfo = await fs.readFile(abs)
       const added = await uploader.addTorrent(metainfo)
-      const dest = await archiveFile(abs, archiveDir)
-      log(`${stamp()} uploaded ${path.basename(file)} -> ${dest}${added?.name ? ` (torrent: ${added.name})` : ''}`)
+      const nameSuffix = added?.name ? ` (torrent: ${added.name})` : ''
+      if (archiveDir) {
+        const dest = await archiveFile(abs, archiveDir)
+        log(`${stamp()} uploaded ${path.basename(file)} -> ${dest}${nameSuffix}`)
+      } else {
+        // No archive dir configured: delete the file after a successful
+        // upload instead of archiving it.
+        await fs.unlink(abs)
+        log(`${stamp()} uploaded ${path.basename(file)} — deleted after upload (no archive dir set)${nameSuffix}`)
+      }
     } catch (err) {
       // Leave the file in the watch folder; the poll failsafe retries it.
       logError(`${stamp()} failed ${path.basename(file)}: ${err.message}`)

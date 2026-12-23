@@ -6,11 +6,13 @@ export const VERSION = '0.0.1'
 export const USAGE = `tor-uploader — watch a folder for .torrent files and upload them to Transmission
 
 Usage:
-  tor-uploader --watch <dir> --archive <dir> --host <host> --port <port> [options]
+  tor-uploader --watch <dir> [--archive <dir>] --host <host> --port <port> [options]
 
 Options:
   -w, --watch <dir>        Folder to watch for .torrent files    (env: TOR_WATCH_DIR)
-  -a, --archive <dir>      Folder to archive uploaded files to   (env: TOR_ARCHIVE_DIR)
+  -a, --archive <dir>      Folder to archive uploaded files to;  (env: TOR_ARCHIVE_DIR)
+                           if omitted, files are deleted after
+                           a successful upload instead
       --host <host>        Transmission server hostname or IP    (env: TOR_RPC_HOST)
       --port <port>        Transmission RPC port, e.g. 9091      (env: TOR_RPC_PORT)
       --scheme <scheme>    http or https (default: http)         (env: TOR_RPC_SCHEME)
@@ -77,7 +79,7 @@ export function buildRpcUrl({ scheme = 'http', host, port, path = '/transmission
  *
  * @param {string[]} argv - process.argv.slice(2)
  * @param {NodeJS.ProcessEnv} env
- * @returns {{ watchDir: string, archiveDir: string, rpc: { url: URL, user: string | null, pass: string | null }, pollMinutes: number } | null}
+ * @returns {{ watchDir: string, archiveDir: string | undefined, rpc: { url: URL, user: string | null, pass: string | null }, pollMinutes: number } | null}
  *   null when --help or --version was printed
  */
 export function resolveConfig(argv, env = process.env) {
@@ -96,7 +98,9 @@ export function resolveConfig(argv, env = process.env) {
   }
 
   const watchDir = values.watch ?? env.TOR_WATCH_DIR
-  const archiveDir = values.archive ?? env.TOR_ARCHIVE_DIR
+  // An empty --archive "" is treated the same as omitted: normalize to
+  // undefined so downstream code has a single "no archive dir" signal.
+  const archiveDir = (values.archive ?? env.TOR_ARCHIVE_DIR) || undefined
   const host = values.host ?? env.TOR_RPC_HOST
   const port = values.port ?? env.TOR_RPC_PORT
   const scheme = values.scheme ?? env.TOR_RPC_SCHEME ?? 'http'
@@ -107,7 +111,6 @@ export function resolveConfig(argv, env = process.env) {
 
   const missing = []
   if (!watchDir) missing.push('--watch (or TOR_WATCH_DIR)')
-  if (!archiveDir) missing.push('--archive (or TOR_ARCHIVE_DIR)')
   if (!host) missing.push('--host (or TOR_RPC_HOST)')
   if (port === undefined) missing.push('--port (or TOR_RPC_PORT)')
   if (missing.length > 0) {
@@ -115,8 +118,9 @@ export function resolveConfig(argv, env = process.env) {
   }
 
   // Same folder for watch and archive would make every archived file
-  // re-appear in the next scan -> infinite re-upload loop.
-  if (path.resolve(watchDir) === path.resolve(archiveDir)) {
+  // re-appear in the next scan -> infinite re-upload loop. Only relevant
+  // when an archive dir is set (omitted archive = delete-after-upload).
+  if (archiveDir && path.resolve(watchDir) === path.resolve(archiveDir)) {
     throw new Error('--archive must be a different folder than --watch (same folder causes an infinite re-upload loop)')
   }
 

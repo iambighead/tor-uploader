@@ -91,11 +91,25 @@ describe('resolveConfig', () => {
   it('names every missing option in one error', () => {
     assert.throws(() => resolveConfig([], {}), (err) => {
       assert.match(err.message, /--watch/)
-      assert.match(err.message, /--archive/)
       assert.match(err.message, /--host/)
       assert.match(err.message, /--port/)
       return true
     })
+  })
+
+  it('accepts a missing archive dir (delete-after-upload mode)', () => {
+    const config = resolveConfig(['--watch', '/w', '--host', 'h', '--port', '1'], {})
+    assert.equal(config.archiveDir, undefined)
+  })
+
+  it('treats an empty --archive "" as omitted', () => {
+    const config = resolveConfig(['--watch', '/w', '--archive', '', '--host', 'h', '--port', '1'], {})
+    assert.equal(config.archiveDir, undefined)
+  })
+
+  it('treats an empty TOR_ARCHIVE_DIR as omitted', () => {
+    const config = resolveConfig(['--watch', '/w', '--host', 'h', '--port', '1'], { TOR_ARCHIVE_DIR: '' })
+    assert.equal(config.archiveDir, undefined)
   })
 
   it('rejects archive dir equal to watch dir', () => {

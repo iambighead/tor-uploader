@@ -29,9 +29,12 @@ function main() {
     pollMinutes: config.pollMinutes,
   })
 
+  const archiveNote = config.archiveDir
+    ? `archive: ${config.archiveDir}`
+    : 'no archive dir — files will be deleted after upload'
   process.stdout.write(
     `tor-uploader: watching ${config.watchDir} -> ${config.rpc.url.href} ` +
-      `(archive: ${config.archiveDir}, poll every ${config.pollMinutes} min)\n`,
+      `(${archiveNote}, poll every ${config.pollMinutes} min)\n`,
   )
 
   for (const sig of ['SIGINT', 'SIGTERM']) {

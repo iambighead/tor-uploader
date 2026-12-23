@@ -99,6 +99,38 @@ describe('startWatcher', () => {
     assert.equal(await fs.readFile(path.join(archive, 'demo.torrent'), 'utf8'), bytes.toString())
   })
 
+  it('deletes the file after upload when no archive dir is set', async () => {
+    const watch = await makeTempDir()
+    const uploader = makeFakeUploader()
+    const logs = []
+    startTrackedWatcher({
+      watchDir: watch,
+      archiveDir: undefined, // no archive dir -> delete after upload
+      uploader,
+      log: (m) => logs.push(m),
+    })
+
+    const src = path.join(watch, 'demo.torrent')
+    await fs.writeFile(src, 'bytes')
+
+    await waitFor(async () => {
+      try {
+        await fs.access(src)
+        return false // still present -> not processed yet
+      } catch {
+        return true // gone -> deleted
+      }
+    })
+
+    assert.equal(uploader.calls.length, 1)
+    // The log must clearly state the file was deleted because no archive dir
+    // is set.
+    assert.ok(
+      logs.some((m) => /deleted after upload/.test(m) && /no archive dir/.test(m)),
+      `expected a delete-mode log line, got: ${JSON.stringify(logs)}`,
+    )
+  })
+
   it('ignores non-torrent files', async () => {
     const watch = await makeTempDir()
     const archive = path.join(watch, 'archive')

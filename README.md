@@ -4,7 +4,8 @@
 
 Watch a folder for `.torrent` files and automatically add them to a
 [Transmission](https://transmissionbt.com/) server over its RPC API — then
-archive the files so they are never uploaded twice.
+archive them (or delete them, if no archive folder is set) so they are
+never uploaded twice.
 
 Zero runtime dependencies. Runs as a plain Node.js script or as a single
 self-contained executable.
@@ -21,7 +22,8 @@ self-contained executable.
   on the next poll; nothing is lost on restart.
 - **Safe archiving** — uploaded files are moved to an archive folder with
   collision-safe naming (`.1`, `.2`, …) and a copy+unlink fallback across
-  filesystems.
+  filesystems. Omit `--archive` and files are simply deleted after a
+  successful upload instead.
 - **Configurable without a config file** — CLI flags or environment
   variables only.
 - **Single-binary deployment** — build a standalone executable with Node's
@@ -44,8 +46,9 @@ watch folder ──(inotify event / poll)──> upload via RPC ──success─
    and to a periodic poll.
 2. Each `.torrent` file is read and sent to the Transmission RPC endpoint as
    a base64 `metainfo` payload (`torrent-add`, falling back to `torrent_add`).
-3. On success the file is moved to the archive folder. On failure it stays
-   put and is retried on the next poll cycle.
+3. On success the file is moved to the archive folder (or deleted when no
+   archive folder is set). On failure it stays put and is retried on the
+   next poll cycle.
 4. Uploads are serialized so the RPC server is never hammered.
 
 ## Quickstart
@@ -74,7 +77,7 @@ tor-uploader: watching /home/you/torrents/watch -> http://192.168.1.55:9091/tran
 ## Usage
 
 ```
-tor-uploader --watch <dir> --archive <dir> --host <host> --port <port> [options]
+tor-uploader --watch <dir> [--archive <dir>] --host <host> --port <port> [options]
 ```
 
 The RPC URL is constructed from its components:
@@ -86,7 +89,7 @@ becomes `http://192.168.1.55:9091/transmission/rpc`.
 | Flag | Env variable | Default | Description |
 |------|--------------|---------|-------------|
 | `-w, --watch <dir>` | `TOR_WATCH_DIR` | — (required) | Folder to watch for `.torrent` files |
-| `-a, --archive <dir>` | `TOR_ARCHIVE_DIR` | — (required) | Folder to archive uploaded files to |
+| `-a, --archive <dir>` | `TOR_ARCHIVE_DIR` | — | Folder to archive uploaded files to; if omitted, files are deleted after a successful upload |
 | `--host <host>` | `TOR_RPC_HOST` | — (required) | Transmission server hostname or IP |
 | `--port <port>` | `TOR_RPC_PORT` | — (required) | RPC port, e.g. `9091` |
 | `--scheme <scheme>` | `TOR_RPC_SCHEME` | `http` | `http` or `https` |
@@ -212,8 +215,8 @@ docs/                 design and implementation plan
 ## Troubleshooting
 
 - **`error: missing required option(s)`** — you must supply watch dir,
-  archive dir, host and port (via flags or env vars). Run `--help` for the
-  full list.
+  host and port (via flags or env vars). Run `--help` for the full list.
+  (`--archive` is optional; without it, files are deleted after upload.)
 - **Uploads fail with a connection error** — check that the Transmission
   daemon is running and that `--host`/`--port` are reachable
   (`curl -v http://host:port/transmission/rpc` should return a Transmission
