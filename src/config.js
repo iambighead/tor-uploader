@@ -1,5 +1,7 @@
 import { parseArgs } from 'node:util'
 
+export const VERSION = '0.0.1'
+
 export const USAGE = `tor-uploader — watch a folder for .torrent files and upload them to Transmission
 
 Usage:
@@ -18,6 +20,7 @@ Options:
   -p, --poll <minutes>     Polling failsafe interval in minutes   (env: TOR_POLL_MINUTES)
                            (default: 10)
   -h, --help               Show this help
+      --version            Show the version and exit
 
 The RPC URL is constructed as {scheme}://{host}:{port}{path}, e.g.
   --host 192.168.1.55 --port 9091  ->  http://192.168.1.55:9091/transmission/rpc
@@ -36,6 +39,7 @@ const OPTIONS = {
   pass: { type: 'string' },
   poll: { type: 'string', short: 'p' },
   help: { type: 'boolean', short: 'h' },
+  version: { type: 'boolean' },
 }
 
 /**
@@ -73,13 +77,19 @@ export function buildRpcUrl({ scheme = 'http', host, port, path = '/transmission
  * @param {string[]} argv - process.argv.slice(2)
  * @param {NodeJS.ProcessEnv} env
  * @returns {{ watchDir: string, archiveDir: string, rpc: { url: URL, user: string | null, pass: string | null }, pollMinutes: number } | null}
- *   null when --help was printed
+ *   null when --help or --version was printed
  */
 export function resolveConfig(argv, env = process.env) {
   const { values } = parseArgs({ args: argv, options: OPTIONS })
 
   if (values.help) {
     process.stdout.write(USAGE)
+    process.exitCode = 0
+    return null
+  }
+
+  if (values.version) {
+    process.stdout.write(`tor-uploader ${VERSION}\n`)
     process.exitCode = 0
     return null
   }

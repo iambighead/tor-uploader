@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRpcUrl, resolveConfig, USAGE } from '../src/config.js'
+import { buildRpcUrl, resolveConfig, USAGE, VERSION } from '../src/config.js'
 
 describe('buildRpcUrl', () => {
   it('builds the default URL', () => {
@@ -144,5 +144,25 @@ describe('resolveConfig', () => {
     } finally {
       process.stdout.write = original
     }
+  })
+
+  it('--version prints the version and returns null', () => {
+    const original = process.stdout.write
+    let captured = ''
+    process.stdout.write = (chunk) => {
+      captured += chunk
+      return true
+    }
+    try {
+      const result = resolveConfig(['--version'], {})
+      assert.equal(result, null)
+      assert.equal(captured, `tor-uploader ${VERSION}\n`)
+    } finally {
+      process.stdout.write = original
+    }
+  })
+
+  it('VERSION is 0.0.1', () => {
+    assert.equal(VERSION, '0.0.1')
   })
 })
