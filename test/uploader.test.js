@@ -73,6 +73,27 @@ describe('TransmissionUploader', () => {
     }
   })
 
+  it('returns the torrent-duplicate object so the name is available', async () => {
+    const server = await startServer(async (req, res) => {
+      await collectBody(req)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          result: 'success',
+          arguments: { 'torrent-duplicate': { id: 3, name: 'already-there' } },
+        }),
+      )
+    })
+    try {
+      const uploader = new TransmissionUploader({ url: rpcUrl(server) })
+      const added = await uploader.addTorrent(Buffer.from('x'))
+      assert.equal(added.name, 'already-there')
+      assert.equal(added.id, 3)
+    } finally {
+      stopServer(server)
+    }
+  })
+
   it('falls back to torrent_add when torrent-add is unknown', async () => {
     const methods = []
     const server = await startServer(async (req, res) => {

@@ -41,7 +41,7 @@ export class TransmissionUploader {
   /**
    * Add a torrent to the session.
    * @param {Buffer} metainfo - raw .torrent file content
-   * @returns {Promise<object>} the `torrent-added` (or `torrent_duplicate`) object
+   * @returns {Promise<object>} the `torrent-added` or `torrent-duplicate` object
    */
   async addTorrent(metainfo) {
     const b64 = metainfo.toString('base64')
@@ -123,7 +123,13 @@ function readJson(res) {
 }
 
 function pickAdded(data) {
-  return data.arguments?.['torrent-added'] ?? data.arguments?.['torrent_added'] ?? data.arguments
+  return (
+    data.arguments?.['torrent-added'] ??
+    data.arguments?.['torrent_added'] ??
+    data.arguments?.['torrent-duplicate'] ??
+    data.arguments?.['torrent_duplicate'] ??
+    data.arguments
+  )
 }
 
 function describeError(data) {
