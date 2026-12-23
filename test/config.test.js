@@ -98,6 +98,26 @@ describe('resolveConfig', () => {
     })
   })
 
+  it('rejects archive dir equal to watch dir', () => {
+    assert.throws(
+      () => resolveConfig(['--watch', '/w', '--archive', '/w', '--host', 'h', '--port', '1'], {}),
+      /different folder/,
+    )
+  })
+
+  it('rejects archive dir that resolves to the same folder as watch dir', () => {
+    // 'watch' and './watch' are different strings but the same absolute path.
+    assert.throws(
+      () => resolveConfig(['--watch', 'watch', '--archive', './watch', '--host', 'h', '--port', '1'], {}),
+      /different folder/,
+    )
+  })
+
+  it('accepts archive dir inside the watch dir (subdir is safe)', () => {
+    const config = resolveConfig(['--watch', '/w', '--archive', '/w/archive', '--host', 'h', '--port', '1'], {})
+    assert.equal(config.archiveDir, '/w/archive')
+  })
+
   it('rejects user without pass and vice versa', () => {
     assert.throws(
       () => resolveConfig([...baseArgs, '--user', 'admin'], {}),

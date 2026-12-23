@@ -1,4 +1,5 @@
 import { parseArgs } from 'node:util'
+import path from 'node:path'
 
 export const VERSION = '0.0.1'
 
@@ -111,6 +112,12 @@ export function resolveConfig(argv, env = process.env) {
   if (port === undefined) missing.push('--port (or TOR_RPC_PORT)')
   if (missing.length > 0) {
     throw new Error(`missing required option(s): ${missing.join(', ')}\n\n${USAGE}`)
+  }
+
+  // Same folder for watch and archive would make every archived file
+  // re-appear in the next scan -> infinite re-upload loop.
+  if (path.resolve(watchDir) === path.resolve(archiveDir)) {
+    throw new Error('--archive must be a different folder than --watch (same folder causes an infinite re-upload loop)')
   }
 
   if ((user === null) !== (pass === null)) {
