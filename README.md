@@ -1,0 +1,228 @@
+# tor-uploader
+
+Watch a folder for `.torrent` files and automatically add them to a
+[Transmission](https://transmissionbt.com/) server over its RPC API — then
+archive the files so they are never uploaded twice.
+
+Zero runtime dependencies. Runs as a plain Node.js script or as a single
+self-contained executable.
+
+## Features
+
+- **Event-driven** — picks up new `.torrent` files instantly via inotify
+  (`fs.watch`), with a polling failsafe (default: every 10 minutes) for
+  missed events and files that arrived while the watcher was down.
+- **Reliable uploads** — handles Transmission's `409` CSRF session-id
+  challenge, retries with the alternate `torrent_add` method name for newer
+  servers, and treats duplicate torrents as success (idempotent retries).
+- **Retry queue** — failed uploads stay in the watch folder and are retried
+  on the next poll; nothing is lost on restart.
+- **Safe archiving** — uploaded files are moved to an archive folder with
+  collision-safe naming (`.1`, `.2`, …) and a copy+unlink fallback across
+  filesystems.
+- **Configurable without a config file** — CLI flags or environment
+  variables only.
+- **Single-binary deployment** — build a standalone executable with Node's
+  built-in SEA support; no Node.js needed on the target machine.
+
+## How it works
+
+```
+watch folder ──(inotify event / poll)──> upload via RPC ──success──> archive folder
+                                              │
+                                            failure
+                                              │
+                                              ▼
+                                     stays in watch folder,
+                                     retried on next poll
+```
+
+1. The watcher scans the watch folder at startup, then reacts to filesystem
+   events (debounced 1 s so partially-copied files are not read too early)
+   and to a periodic poll.
+2. Each `.torrent` file is read and sent to the Transmission RPC endpoint as
+   a base64 `metainfo` payload (`torrent-add`, falling back to `torrent_add`).
+3. On success the file is moved to the archive folder. On failure it stays
+   put and is retried on the next poll cycle.
+4. Uploads are serialized so the RPC server is never hammered.
+
+## Quickstart
+
+Requires Node.js 20+ to run from source (Node.js 25.5+ to *build* the
+single-binary — see [Building](#building)).
+
+```bash
+git clone <this repo> && cd tor-uploader
+npm install
+
+node bin/tor-uploader.js \
+  --watch ~/torrents/watch \
+  --archive ~/torrents/archive \
+  --host 192.168.1.55 \
+  --port 9091
+```
+
+Drop a `.torrent` file into `~/torrents/watch` and you should see:
+
+```
+tor-uploader: watching /home/you/torrents/watch -> http://192.168.1.55:9091/transmission/rpc (archive: /home/you/torrents/archive, poll every 10 min)
+2026-12-23T14:42:30.108Z uploaded ubuntu-24.04.torrent -> /home/you/torrents/archive/ubuntu-24.04.torrent (torrent: ubuntu-24.04)
+```
+
+## Usage
+
+```
+tor-uploader --watch <dir> --archive <dir> --host <host> --port <port> [options]
+```
+
+The RPC URL is constructed from its components:
+`{scheme}://{host}:{port}{path}` — e.g. `--host 192.168.1.55 --port 9091`
+becomes `http://192.168.1.55:9091/transmission/rpc`.
+
+### Options
+
+| Flag | Env variable | Default | Description |
+|------|--------------|---------|-------------|
+| `-w, --watch <dir>` | `TOR_WATCH_DIR` | — (required) | Folder to watch for `.torrent` files |
+| `-a, --archive <dir>` | `TOR_ARCHIVE_DIR` | — (required) | Folder to archive uploaded files to |
+| `--host <host>` | `TOR_RPC_HOST` | — (required) | Transmission server hostname or IP |
+| `--port <port>` | `TOR_RPC_PORT` | — (required) | RPC port, e.g. `9091` |
+| `--scheme <scheme>` | `TOR_RPC_SCHEME` | `http` | `http` or `https` |
+| `--path <path>` | `TOR_RPC_PATH` | `/transmission/rpc` | RPC endpoint path (useful behind a reverse proxy) |
+| `--user <user>` | `TOR_RPC_USER` | — | Basic-auth username (with `--pass`) |
+| `--pass <pass>` | `TOR_RPC_PASS` | — | Basic-auth password (with `--user`) |
+| `-p, --poll <minutes>` | `TOR_POLL_MINUTES` | `10` | Polling failsafe interval |
+| `-h, --help` | | | Show help |
+
+CLI flags take precedence over environment variables. `--user` and `--pass`
+must be supplied together.
+
+### Examples
+
+With credentials on the command line:
+
+```bash
+./tor-uploader -w ~/torrents/watch -a ~/torrents/archive \
+  --host 192.168.1.55 --port 9091 --user admin --pass secret
+```
+
+With credentials via environment (keeps the password out of `ps` output and
+shell history — recommended):
+
+```bash
+export TOR_RPC_USER=admin
+export TOR_RPC_PASS=secret
+./tor-uploader -w ~/torrents/watch -a ~/torrents/archive \
+  --host 192.168.1.55 --port 9091
+```
+
+Behind an HTTPS reverse proxy with a custom path:
+
+```bash
+./tor-uploader -w ~/torrents/watch -a ~/torrents/archive \
+  --scheme https --host nas.example.com --port 443 --path /transmission/rpc
+```
+
+## Building
+
+The single-binary build uses Node's built-in [Single Executable
+Applications](https://nodejs.org/api/single-executable-applications.html)
+support (`node --build-sea`), which requires **Node.js 25.5 or newer** (not
+backported to 22/24). The resulting binary is Linux x64 — rebuild on the
+target architecture if needed.
+
+```bash
+npm install        # installs esbuild (the only dependency, dev-only)
+npm run build      # -> dist/tor-uploader
+```
+
+`npm run build` does two things:
+
+1. `esbuild` bundles the ESM sources into `dist/bundle.mjs`.
+2. `node --build-sea sea-config.json` injects the bundle into a copy of the
+   Node runtime, producing the standalone `dist/tor-uploader` executable
+   (~59 MB).
+
+Verify it works:
+
+```bash
+./dist/tor-uploader --help
+```
+
+The binary needs nothing else on the target machine — copy it anywhere and
+run it.
+
+## Running as a systemd service
+
+A sample **user-level** unit is provided at
+[`deploy/tor-uploader.service`](deploy/tor-uploader.service). Install it as
+the user that should own the torrents:
+
+```bash
+# 1. Build the binary (see above) and copy the unit
+mkdir -p ~/.config/systemd/user
+cp deploy/tor-uploader.service ~/.config/systemd/user/
+
+# 2. Edit the copy: set ExecStart paths, --host and --port
+
+# 3. Optional: RPC credentials in a 0600 env file (not in the unit)
+mkdir -p ~/.config/tor-uploader
+printf 'TOR_RPC_USER=admin\nTOR_RPC_PASS=secret\n' > ~/.config/tor-uploader/env
+chmod 600 ~/.config/tor-uploader/env
+
+# 4. Enable and start
+systemctl --user daemon-reload
+systemctl --user enable --now tor-uploader.service
+
+# 5. Keep it running after logout (required for user services)
+loginctl enable-linger $USER
+```
+
+Useful commands:
+
+```bash
+systemctl --user status tor-uploader.service
+journalctl --user -u tor-uploader.service -f
+```
+
+## Development
+
+```bash
+npm install
+npm test        # 39 unit tests via the built-in node:test runner
+```
+
+Layout:
+
+```
+bin/tor-uploader.js   CLI entry point (arg parsing, signal handling)
+src/config.js         CLI/env resolution, RPC URL construction
+src/uploader.js       Transmission RPC client
+src/archiver.js       collision-safe file archiving
+src/watcher.js        inotify + polling watcher, upload queue
+test/                 unit tests (node:test)
+deploy/               sample systemd unit
+docs/                 design and implementation plan
+```
+
+## Troubleshooting
+
+- **`error: missing required option(s)`** — you must supply watch dir,
+  archive dir, host and port (via flags or env vars). Run `--help` for the
+  full list.
+- **Uploads fail with a connection error** — check that the Transmission
+  daemon is running and that `--host`/`--port` are reachable
+  (`curl -v http://host:port/transmission/rpc` should return a Transmission
+  RPC error, not a connection refusal).
+- **`401 Unauthorized`** — Transmission has RPC authentication enabled;
+  pass `--user`/`--pass` (or `TOR_RPC_USER`/`TOR_RPC_PASS`).
+- **Files pile up in the watch folder** — check the logs
+  (`journalctl --user -u tor-uploader.service -f`); failed uploads are
+  retried automatically on the next poll, so the cause is usually an
+  unreachable server or bad credentials.
+- **`node --build-sea` not available** — you need Node.js ≥ 25.5 to build
+  the single binary; run from source instead (`node bin/tor-uploader.js`).
+
+## License
+
+MIT
