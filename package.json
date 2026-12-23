@@ -1,0 +1,22 @@
+{
+  "name": "tor-uploader",
+  "version": "0.1.0",
+  "description": "Watch a folder for .torrent files and auto-upload them to a Transmission server",
+  "type": "module",
+  "bin": {
+    "tor-uploader": "./bin/tor-uploader.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node bin/tor-uploader.js",
+    "test": "node --test test/",
+    "build:bundle": "esbuild bin/tor-uploader.js --bundle --format=esm --platform=node --target=node20 --outfile=dist/bundle.mjs",
+    "build": "npm run build:bundle && node --build-sea sea-config.json"
+  },
+  "devDependencies": {
+    "esbuild": "^0.27.0"
+  },
+  "license": "MIT"
+}
