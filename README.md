@@ -101,21 +101,23 @@ must be supplied together.
 
 ### Examples
 
-With credentials on the command line:
-
-```bash
-./tor-uploader -w ~/torrents/watch -a ~/torrents/archive \
-  --host 192.168.1.55 --port 9091 --user admin --pass secret
-```
-
-With credentials via environment (keeps the password out of `ps` output and
-shell history — recommended):
+With credentials via environment (recommended — keeps the password out of
+`ps` output and shell history):
 
 ```bash
 export TOR_RPC_USER=admin
 export TOR_RPC_PASS=secret
 ./tor-uploader -w ~/torrents/watch -a ~/torrents/archive \
   --host 192.168.1.55 --port 9091
+```
+
+With credentials on the command line (quick to type, but the password is
+visible to every user on the machine via `ps` and stays in your shell
+history — avoid on shared or production systems):
+
+```bash
+./tor-uploader -w ~/torrents/watch -a ~/torrents/archive \
+  --host 192.168.1.55 --port 9091 --user admin --pass secret
 ```
 
 Behind an HTTPS reverse proxy with a custom path:
