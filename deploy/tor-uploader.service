@@ -1,0 +1,38 @@
+# tor-uploader — user-level systemd service (sample)
+#
+# Install as the target user:
+#   1. Build the binary:            npm run build   (produces dist/tor-uploader)
+#   2. Copy the unit:               mkdir -p ~/.config/systemd/user
+#                                     cp deploy/tor-uploader.service ~/.config/systemd/user/
+#   3. Edit the ExecStart paths, host and port below (example values).
+#   4. Optional RPC credentials — keep the password OUT of this file; create
+#      ~/.config/tor-uploader/env (chmod 600) containing:
+#        TOR_RPC_USER=admin
+#        TOR_RPC_PASS=secret
+#   5. systemctl --user daemon-reload
+#   6. systemctl --user enable --now tor-uploader.service
+#   7. loginctl enable-linger $USER    # keep running after logout (required!)
+#
+# Logs:  journalctl --user -u tor-uploader.service -f
+# Check: systemctl --user status tor-uploader.service
+
+[Unit]
+Description=tor-uploader — watch a folder and upload torrents to Transmission
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=%h/tor-uploader/dist/tor-uploader \
+  --watch %h/torrents/watch \
+  --archive %h/torrents/archive \
+  --host 192.168.1.55 \
+  --port 9091
+EnvironmentFile=-%h/.config/tor-uploader/env
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

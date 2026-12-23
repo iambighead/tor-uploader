@@ -1,0 +1,6 @@
+{
+  "main": "dist/bundle.mjs",
+  "mainFormat": "module",
+  "output": "dist/tor-uploader",
+  "disableExperimentalSEAWarning": true
+}
