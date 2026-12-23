@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import path from 'node:path'
 
-export const VERSION = '0.0.1'
+export const VERSION = '0.0.2'
 
 export const USAGE = `tor-uploader — watch a folder for .torrent files and upload them to Transmission
 

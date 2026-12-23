@@ -1,6 +1,10 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { buildRpcUrl, resolveConfig, USAGE, VERSION } from '../src/config.js'
+
+const require = createRequire(import.meta.url)
+const pkg = require('../package.json')
 
 describe('buildRpcUrl', () => {
   it('builds the default URL', () => {
@@ -196,7 +200,7 @@ describe('resolveConfig', () => {
     }
   })
 
-  it('VERSION is 0.0.1', () => {
-    assert.equal(VERSION, '0.0.1')
+  it('VERSION matches package.json (keeps the version in sync)', () => {
+    assert.equal(VERSION, pkg.version)
   })
 })
