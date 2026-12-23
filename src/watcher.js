@@ -45,7 +45,6 @@ export function startWatcher({
 
   async function processFile(file) {
     const abs = path.resolve(file)
-    inFlight.add(abs)
     try {
       const metainfo = await fs.readFile(abs)
       const added = await uploader.addTorrent(metainfo)
@@ -60,6 +59,11 @@ export function startWatcher({
   }
 
   function enqueue(file) {
+    const abs = path.resolve(file)
+    // Mark in-flight when queued, not when processing starts: a file still
+    // waiting in the serialized queue must be skipped by the next scan, or
+    // the poll re-queues it and it runs again after archiving (ENOENT noise).
+    inFlight.add(abs)
     // Serialize uploads so we don't hammer the RPC server.
     queue = queue.then(() => processFile(file)).catch(() => {})
   }

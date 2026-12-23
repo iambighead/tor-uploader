@@ -191,4 +191,48 @@ describe('startWatcher', () => {
     }, { timeout: 5000 })
     assert.equal(uploader.calls.length, 1)
   })
+
+  it('does not re-queue a file that is still waiting in the queue', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const errors = []
+    const calls = []
+    // Slow uploader (300 ms each) so the serialized queue backs up and a file
+    // waits. With a short poll, the old code re-queued the waiting file; the
+    // duplicate then ran after archiving and logged a false ENOENT failure.
+    const uploader = {
+      async addTorrent(buf) {
+        calls.push(buf.toString())
+        await new Promise((r) => setTimeout(r, 300))
+        return { name: 'x' }
+      },
+    }
+    startTrackedWatcher({
+      watchDir: watch,
+      archiveDir: archive,
+      uploader,
+      pollMinutes: 0.002, // ~120 ms
+      logError: (m) => errors.push(m),
+    })
+
+    await fs.writeFile(path.join(watch, 'a.torrent'), 'AAA')
+    await fs.writeFile(path.join(watch, 'b.torrent'), 'BBB')
+
+    await waitFor(async () => {
+      try {
+        await fs.access(path.join(archive, 'a.torrent'))
+        await fs.access(path.join(archive, 'b.torrent'))
+        return true
+      } catch {
+        return false
+      }
+    })
+    // Bounded wait so any stray duplicate queue entry has time to fire
+    // (the regression signal is a false ENOENT in `errors`).
+    await sleep(400)
+
+    assert.equal(calls.filter((c) => c === 'AAA').length, 1)
+    assert.equal(calls.filter((c) => c === 'BBB').length, 1)
+    assert.deepEqual(errors, []) // no false "failed ... ENOENT" after success
+  })
 })
