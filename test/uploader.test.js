@@ -118,6 +118,25 @@ describe('TransmissionUploader', () => {
     }
   })
 
+  it('rejects when the response body exceeds the size cap', async () => {
+    const server = await startServer(async (req, res) => {
+      await collectBody(req)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      // Stream well past the 1 MB cap. Swallow the error Node emits on the
+      // server side when the client aborts mid-response.
+      res.on('error', () => {})
+      const chunk = 'x'.repeat(256 * 1024) // 256 KB
+      for (let i = 0; i < 8; i++) res.write(chunk) // 8 * 256 KB = 2 MB
+      res.end()
+    })
+    try {
+      const uploader = new TransmissionUploader({ url: rpcUrl(server) })
+      await assert.rejects(uploader.addTorrent(Buffer.from('x')), /response exceeded/)
+    } finally {
+      stopServer(server)
+    }
+  })
+
   it('sends the basic auth header when credentials are supplied', async () => {
     let authHeader = 'unset'
     const server = await startServer(async (req, res) => {

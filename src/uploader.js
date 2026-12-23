@@ -3,6 +3,9 @@ import { request as httpsRequest } from 'node:https'
 
 const REQUEST_TIMEOUT_MS = 60_000
 const SESSION_ID_HEADER = 'x-transmission-session-id'
+// torrent-add responses are tiny JSON; cap guards against a broken or
+// hostile server (or MITM on plain http) streaming an unbounded body.
+const MAX_RESPONSE_BYTES = 1_048_576 // 1 MB
 
 /**
  * Build an HTTP Basic `Authorization` header value. Pure function.
@@ -93,7 +96,15 @@ export class TransmissionUploader {
         },
         (res) => {
           const chunks = []
-          res.on('data', (c) => chunks.push(c))
+          let received = 0
+          res.on('data', (c) => {
+            received += c.length
+            if (received > MAX_RESPONSE_BYTES) {
+              res.destroy(new Error(`transmission RPC response exceeded ${MAX_RESPONSE_BYTES} bytes`))
+              return
+            }
+            chunks.push(c)
+          })
           res.on('end', () => {
             res.rawBody = Buffer.concat(chunks)
             resolve(res)
