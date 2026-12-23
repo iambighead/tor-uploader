@@ -1,0 +1,194 @@
+import { describe, it, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { promises as fs } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { isTorrentFile, startWatcher } from '../src/watcher.js'
+
+const tmpDirs = []
+const watchers = []
+
+async function makeTempDir() {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tor-uploader-watch-'))
+  tmpDirs.push(dir)
+  return dir
+}
+
+function makeFakeUploader({ failFirst = false } = {}) {
+  const uploader = {
+    calls: [],
+    async addTorrent(buf) {
+      uploader.calls.push(buf)
+      if (failFirst && uploader.calls.length === 1) {
+        throw new Error('simulated RPC failure')
+      }
+      return { name: 'demo' }
+    },
+  }
+  return uploader
+}
+
+function startTrackedWatcher(opts) {
+  const watcher = startWatcher({
+    pollMinutes: 0.001, // ~60 ms: tests never depend on inotify timing
+    log: () => {},
+    logError: () => {},
+    ...opts,
+  })
+  watchers.push(watcher)
+  return watcher
+}
+
+async function waitFor(predicate, { timeout = 5000, interval = 20 } = {}) {
+  const start = Date.now()
+  while (Date.now() - start < timeout) {
+    if (await predicate()) return
+    await new Promise((r) => setTimeout(r, interval))
+  }
+  throw new Error(`waitFor timed out after ${timeout}ms`)
+}
+
+// Bounded wait for negative assertions (proving something does NOT happen).
+// Generous upper bound: if the behavior were broken, it would show far sooner.
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+after(async () => {
+  for (const w of watchers) w.stop()
+  await Promise.all(tmpDirs.map((d) => fs.rm(d, { recursive: true, force: true })))
+})
+
+describe('isTorrentFile', () => {
+  it('matches .torrent case-insensitively', () => {
+    assert.equal(isTorrentFile('demo.torrent'), true)
+    assert.equal(isTorrentFile('DEMO.TORRENT'), true)
+    assert.equal(isTorrentFile('Demo.Torrent'), true)
+  })
+
+  it('rejects non-torrent names', () => {
+    assert.equal(isTorrentFile('notes.txt'), false)
+    assert.equal(isTorrentFile('demo.torrents'), false)
+    assert.equal(isTorrentFile('demo'), false)
+  })
+
+  it('matches a bare .torrent dotfile (endsWith semantics)', () => {
+    assert.equal(isTorrentFile('.torrent'), true)
+  })
+})
+
+describe('startWatcher', () => {
+  it('uploads and archives a .torrent file', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const uploader = makeFakeUploader()
+    startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader })
+
+    const bytes = Buffer.from('d8:announce36:http://example.com/announce')
+    await fs.writeFile(path.join(watch, 'demo.torrent'), bytes)
+
+    await waitFor(async () => {
+      try {
+        await fs.access(path.join(archive, 'demo.torrent'))
+        return true
+      } catch {
+        return false
+      }
+    })
+
+    assert.equal(uploader.calls.length, 1)
+    assert.deepEqual(uploader.calls[0], bytes)
+    assert.equal(await fs.readFile(path.join(archive, 'demo.torrent'), 'utf8'), bytes.toString())
+  })
+
+  it('ignores non-torrent files', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const uploader = makeFakeUploader()
+    startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader })
+
+    await fs.writeFile(path.join(watch, 'notes.txt'), 'hello')
+
+    await sleep(300) // > 2 poll cycles at 60 ms
+    assert.equal(uploader.calls.length, 0)
+    assert.equal(await fs.readFile(path.join(watch, 'notes.txt'), 'utf8'), 'hello')
+  })
+
+  it('retries a failed upload on the next poll', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const uploader = makeFakeUploader({ failFirst: true })
+    startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader })
+
+    await fs.writeFile(path.join(watch, 'demo.torrent'), 'bytes')
+
+    await waitFor(async () => {
+      try {
+        await fs.access(path.join(archive, 'demo.torrent'))
+        return true
+      } catch {
+        return false
+      }
+    })
+
+    assert.equal(uploader.calls.length, 2)
+  })
+
+  it('processes nothing after stop()', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const uploader = makeFakeUploader()
+    const watcher = startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader })
+    watcher.stop()
+
+    await fs.writeFile(path.join(watch, 'demo.torrent'), 'bytes')
+
+    await sleep(300) // > 2 poll cycles at 60 ms
+    assert.equal(uploader.calls.length, 0)
+    await fs.access(path.join(watch, 'demo.torrent')) // still in watch dir
+  })
+
+  it('picks up files that existed before startup (initial sweep)', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    await fs.writeFile(path.join(watch, 'old.torrent'), 'old-bytes')
+    const uploader = makeFakeUploader()
+    startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader })
+
+    await waitFor(async () => {
+      try {
+        await fs.access(path.join(archive, 'old.torrent'))
+        return true
+      } catch {
+        return false
+      }
+    })
+    assert.equal(uploader.calls.length, 1)
+  })
+
+  it('detects files via fs.watch events with polling disabled', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const uploader = makeFakeUploader()
+    // Polling interval set so large it never fires during the test, so the
+    // only way the file gets processed is the inotify event path.
+    // (1000 min ≈ 16.7 h — under Node's 2^31 ms timer overflow limit.)
+    startTrackedWatcher({
+      watchDir: watch,
+      archiveDir: archive,
+      uploader,
+      pollMinutes: 1000,
+    })
+
+    await fs.writeFile(path.join(watch, 'event.torrent'), 'event-bytes')
+
+    // fs.watch fires, then the 1 s debounce elapses, then the scan runs.
+    await waitFor(async () => {
+      try {
+        await fs.access(path.join(archive, 'event.torrent'))
+        return true
+      } catch {
+        return false
+      }
+    }, { timeout: 5000 })
+    assert.equal(uploader.calls.length, 1)
+  })
+})
