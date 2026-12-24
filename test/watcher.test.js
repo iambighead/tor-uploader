@@ -164,7 +164,7 @@ describe('startWatcher', () => {
     assert.equal(uploader.calls.length, 2)
   })
 
-  it('marks a permanently-rejected torrent as .failed after retries', async () => {
+  it('marks a permanently-rejected torrent as .failed and archives it', async () => {
     const watch = await makeTempDir()
     const archive = path.join(watch, 'archive')
     const uploader = {
@@ -180,7 +180,42 @@ describe('startWatcher', () => {
 
     await fs.writeFile(path.join(watch, 'demo.torrent'), 'bytes')
 
-    // The file should be renamed to .failed (collision-safe suffix).
+    // With an archive dir set, the .failed file is moved there (not left in
+    // the watch folder).
+    await waitFor(async () => {
+      try {
+        await fs.access(path.join(archive, 'demo.torrent.failed'))
+        return true
+      } catch {
+        return false
+      }
+    })
+
+    // Original file is gone from the watch folder; uploader was called 3
+    // times (initial + 2 retries).
+    await assert.rejects(fs.access(path.join(watch, 'demo.torrent')))
+    assert.equal(uploader.calls.length, 3)
+    // The .failed file is not a .torrent, so the poll will not re-pick it.
+    await sleep(200)
+    assert.equal(uploader.calls.length, 3)
+  })
+
+  it('keeps a permanently-rejected torrent in the watch folder when no archive dir is set', async () => {
+    const watch = await makeTempDir()
+    const uploader = {
+      calls: [],
+      async addTorrent(buf) {
+        uploader.calls.push(buf)
+        const err = new Error('transmission RPC error (HTTP 200): bad torrent')
+        err.permanent = true
+        throw err
+      },
+    }
+    // No archive dir: the .failed file must stay put, NOT be deleted.
+    startTrackedWatcher({ watchDir: watch, archiveDir: undefined, uploader, retryBaseMs: 0 })
+
+    await fs.writeFile(path.join(watch, 'demo.torrent'), 'bytes')
+
     await waitFor(async () => {
       try {
         await fs.access(path.join(watch, 'demo.torrent.failed'))
@@ -190,10 +225,10 @@ describe('startWatcher', () => {
       }
     })
 
-    // Original file is gone; uploader was called 3 times (initial + 2 retries).
+    // Quarantined in place (never deleted) and not re-picked by the poll.
+    assert.equal(await fs.readFile(path.join(watch, 'demo.torrent.failed'), 'utf8'), 'bytes')
     await assert.rejects(fs.access(path.join(watch, 'demo.torrent')))
     assert.equal(uploader.calls.length, 3)
-    // The .failed file is not a .torrent, so the poll will not re-pick it.
     await sleep(200)
     assert.equal(uploader.calls.length, 3)
   })

@@ -70,12 +70,18 @@ export function startWatcher({
   }
 
   /**
-   * Rename a permanently-rejected file to `<name>.failed` so the poll stops
-   * picking it up. Collision-safe via the archiver's uniquePath helper.
+   * Quarantine a permanently-rejected torrent by marking it `<name>.failed`
+   * so the poll stops picking it up. When an archive dir is set the marked
+   * file is moved there (alongside successfully uploaded torrents); with no
+   * archive dir it stays in the watch folder — it is never deleted, since
+   * deletion is reserved for successful uploads. Collision-safe throughout.
    */
   async function markFailed(abs) {
     const failedPath = await uniquePath(`${abs}.failed`)
     await fs.rename(abs, failedPath)
+    if (archiveDir) {
+      return await archiveFile(failedPath, archiveDir)
+    }
     return failedPath
   }
 

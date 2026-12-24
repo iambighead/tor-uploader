@@ -22,8 +22,10 @@ self-contained executable.
   times with exponential backoff (1 s, 2 s). If the server answers with a
   valid HTTP response but rejects the torrent (e.g. HTTP 200 with
   `result:"error"`), the file is quarantined as `<name>.failed` so it stops
-  being retried. Network errors and HTTP 5xx leave the file in place for the
-  next poll.
+  being retried: moved into the archive folder when one is set, or left in
+  the watch folder otherwise (never deleted — deletion is only for successful
+  uploads with no archive folder). Network errors and HTTP 5xx leave the file
+  in place for the next poll.
 - **Retry queue** — transiently-failed uploads stay in the watch folder and
   are retried on the next poll; nothing is lost on restart.
 - **Safe archiving** — uploaded files are moved to an archive folder with
@@ -49,7 +51,9 @@ watch folder ──(inotify event / poll)──> upload via RPC (≤3 attempts, 
                                                   │                   │
                                                   ▼                   ▼
                                             <name>.failed      stays in watch folder,
-                                            (quarantined)      retried on next poll
+                                            quarantined:       retried on next poll
+                                            archive folder if set,
+                                            else kept in watch folder
 ```
 
 1. The watcher scans the watch folder at startup, then reacts to filesystem
@@ -62,8 +66,10 @@ watch folder ──(inotify event / poll)──> upload via RPC (≤3 attempts, 
    archive folder is set).
 4. On failure the error is classified: if the server answered with a valid
    HTTP response but rejected the torrent, the file is renamed to
-   `<name>.failed` so it is never retried; network errors and HTTP 5xx leave
-   the file in place for the next poll cycle.
+   `<name>.failed` so it is never retried — moved into the archive folder when
+   one is set, or left in the watch folder otherwise (never deleted; deletion
+   is only for successful uploads with no archive folder). Network errors and
+   HTTP 5xx leave the file in place for the next poll cycle.
 5. Uploads are serialized so the RPC server is never hammered.
 
 ## Quickstart
@@ -244,8 +250,10 @@ docs/                 design and implementation plan
   an unreachable server or bad credentials.
 - **Files renamed to `<name>.failed`** — the server answered with a valid HTTP
   response but rejected the torrent (e.g. a corrupt or malformed `.torrent`).
-  These are quarantined so they are not retried forever; inspect the log line
-  for the server's reason, then fix or remove the file.
+  These are quarantined so they are not retried forever: moved into the
+  archive folder when one is set, or left in the watch folder otherwise (never
+  deleted). Inspect the log line for the server's reason, then fix or remove
+  the file.
 - **`node --build-sea` not available** — you need Node.js ≥ 25.5 to build
   the single binary; run from source instead (`node bin/tor-uploader.js`).
 
