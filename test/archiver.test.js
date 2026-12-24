@@ -72,24 +72,53 @@ describe('archiveFile', () => {
     assert.equal(dest, path.join(archive, 'demo.2.torrent'))
   })
 
-  it('falls back to copy+unlink when rename fails with EXDEV', async (t) => {
+  it('falls back to copy+unlink when the move fails with EXDEV', async (t) => {
     const watch = await makeTempDir()
     const archive = path.join(watch, 'archive')
     const src = path.join(watch, 'demo.torrent')
     await fs.writeFile(src, 'torrent-bytes')
 
-    // Simulate a cross-device rename failure. copyFile/unlink run for real,
-    // so the actual data movement is verified; only rename is stubbed.
+    // Simulate a cross-device move failure. copyFile/unlink run for real,
+    // so the actual data movement is verified; only link is stubbed.
     const exdev = Object.assign(new Error('cross-device link'), { code: 'EXDEV' })
-    const rename = t.mock.method(fs, 'rename', async () => {
+    const link = t.mock.method(fs, 'link', async () => {
       throw exdev
     })
 
     const dest = await archiveFile(src, archive)
 
-    assert.equal(rename.mock.callCount(), 1)
+    assert.equal(link.mock.callCount(), 1)
     assert.equal(dest, path.join(archive, 'demo.torrent'))
     assert.equal(await fs.readFile(dest, 'utf8'), 'torrent-bytes')
+    await assert.rejects(fs.access(src))
+  })
+
+  it('does not clobber when the destination is taken mid-move', async (t) => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const src = path.join(watch, 'demo.torrent')
+    await fs.writeFile(src, 'new')
+
+    // Simulate the check-then-act race: the name looks free, but is taken by
+    // the time we move. The first link attempt fails with EEXIST; the retry
+    // must land on the next candidate instead of overwriting anything.
+    const realLink = fs.link
+    let attempts = 0
+    t.mock.method(fs, 'link', async (from, to) => {
+      attempts++
+      if (attempts === 1) {
+        const e = new Error('file exists')
+        e.code = 'EEXIST'
+        throw e
+      }
+      return realLink(from, to)
+    })
+
+    const dest = await archiveFile(src, archive)
+
+    assert.equal(attempts, 2)
+    assert.equal(dest, path.join(archive, 'demo.1.torrent'))
+    assert.equal(await fs.readFile(dest, 'utf8'), 'new')
     await assert.rejects(fs.access(src))
   })
 })
