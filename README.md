@@ -18,8 +18,14 @@ self-contained executable.
 - **Reliable uploads** — handles Transmission's `409` CSRF session-id
   challenge, retries with the alternate `torrent_add` method name for newer
   servers, and treats duplicate torrents as success (idempotent retries).
-- **Retry queue** — failed uploads stay in the watch folder and are retried
-  on the next poll; nothing is lost on restart.
+- **Bounded retries with backoff** — a failed upload is retried up to 2 more
+  times with exponential backoff (1 s, 2 s). If the server answers with a
+  valid HTTP response but rejects the torrent (e.g. HTTP 200 with
+  `result:"error"`), the file is quarantined as `<name>.failed` so it stops
+  being retried. Network errors and HTTP 5xx leave the file in place for the
+  next poll.
+- **Retry queue** — transiently-failed uploads stay in the watch folder and
+  are retried on the next poll; nothing is lost on restart.
 - **Safe archiving** — uploaded files are moved to an archive folder with
   collision-safe naming (`.1`, `.2`, …) and a copy+unlink fallback across
   filesystems. Omit `--archive` and files are simply deleted after a
@@ -32,13 +38,18 @@ self-contained executable.
 ## How it works
 
 ```
-watch folder ──(inotify event / poll)──> upload via RPC ──success──> archive folder
+watch folder ──(inotify event / poll)──> upload via RPC (≤3 attempts, backoff)
                                               │
-                                            failure
-                                              │
-                                              ▼
-                                     stays in watch folder,
-                                     retried on next poll
+                              ┌───────────────┴───────────────┐
+                            success                        failure
+                              │                               │
+                              ▼                               ▼
+                        archive folder            ┌──────────┴──────────┐
+                                          server rejected torrent   network / 5xx
+                                                  │                   │
+                                                  ▼                   ▼
+                                            <name>.failed      stays in watch folder,
+                                            (quarantined)      retried on next poll
 ```
 
 1. The watcher scans the watch folder at startup, then reacts to filesystem
@@ -46,10 +57,14 @@ watch folder ──(inotify event / poll)──> upload via RPC ──success─
    and to a periodic poll.
 2. Each `.torrent` file is read and sent to the Transmission RPC endpoint as
    a base64 `metainfo` payload (`torrent-add`, falling back to `torrent_add`).
+   A failed attempt is retried up to 2 more times with exponential backoff.
 3. On success the file is moved to the archive folder (or deleted when no
-   archive folder is set). On failure it stays put and is retried on the
-   next poll cycle.
-4. Uploads are serialized so the RPC server is never hammered.
+   archive folder is set).
+4. On failure the error is classified: if the server answered with a valid
+   HTTP response but rejected the torrent, the file is renamed to
+   `<name>.failed` so it is never retried; network errors and HTTP 5xx leave
+   the file in place for the next poll cycle.
+5. Uploads are serialized so the RPC server is never hammered.
 
 ## Quickstart
 
@@ -224,9 +239,13 @@ docs/                 design and implementation plan
 - **`401 Unauthorized`** — Transmission has RPC authentication enabled;
   pass `--user`/`--pass` (or `TOR_RPC_USER`/`TOR_RPC_PASS`).
 - **Files pile up in the watch folder** — check the logs
-  (`journalctl --user -u tor-uploader.service -f`); failed uploads are
-  retried automatically on the next poll, so the cause is usually an
-  unreachable server or bad credentials.
+  (`journalctl --user -u tor-uploader.service -f`); transiently-failed
+  uploads are retried automatically on the next poll, so the cause is usually
+  an unreachable server or bad credentials.
+- **Files renamed to `<name>.failed`** — the server answered with a valid HTTP
+  response but rejected the torrent (e.g. a corrupt or malformed `.torrent`).
+  These are quarantined so they are not retried forever; inspect the log line
+  for the server's reason, then fix or remove the file.
 - **`node --build-sea` not available** — you need Node.js ≥ 25.5 to build
   the single binary; run from source instead (`node bin/tor-uploader.js`).
 

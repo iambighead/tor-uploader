@@ -1,8 +1,10 @@
 import { promises as fs, watch } from 'node:fs'
 import path from 'node:path'
-import { archiveFile } from './archiver.js'
+import { archiveFile, uniquePath } from './archiver.js'
 
 const DEBOUNCE_MS = 1000 // let in-progress copies finish before reading
+const MAX_RETRIES = 2 // "another 2 retry" -> 3 total attempts per file
+const DEFAULT_RETRY_BASE_MS = 1000 // exponential backoff base: 1s, 2s, ...
 
 /**
  * Case-insensitive `.torrent` extension match. Pure function.
@@ -26,6 +28,8 @@ export function isTorrentFile(name) {
  *   torrent file is deleted after a successful upload instead of archived
  * @param {{ addTorrent(metainfo: Buffer): Promise<object> }} opts.uploader
  * @param {number} opts.pollMinutes - polling failsafe interval
+ * @param {number} [opts.retryBaseMs] - base delay for exponential backoff
+ *   between upload retries (default 1000 ms; tests pass ~0)
  * @param {(msg: string) => void} [opts.log] - stdout logger
  * @param {(msg: string) => void} [opts.logError] - stderr logger
  * @returns {{ stop(): void }}
@@ -35,6 +39,7 @@ export function startWatcher({
   archiveDir,
   uploader,
   pollMinutes,
+  retryBaseMs = DEFAULT_RETRY_BASE_MS,
   log = console.log,
   logError = console.error,
 }) {
@@ -43,12 +48,42 @@ export function startWatcher({
   let debounceTimer = null
 
   const stamp = () => new Date().toISOString()
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+  /**
+   * Upload with bounded retries and exponential backoff. Returns the added
+   * torrent on success; throws the last error once all attempts are spent.
+   * The error keeps its `permanent` flag so the caller can decide whether to
+   * quarantine the file or leave it for the next poll.
+   */
+  async function uploadWithRetry(metainfo) {
+    let lastErr
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      if (attempt > 0) await sleep(retryBaseMs * 2 ** (attempt - 1))
+      try {
+        return await uploader.addTorrent(metainfo)
+      } catch (err) {
+        lastErr = err
+      }
+    }
+    throw lastErr
+  }
+
+  /**
+   * Rename a permanently-rejected file to `<name>.failed` so the poll stops
+   * picking it up. Collision-safe via the archiver's uniquePath helper.
+   */
+  async function markFailed(abs) {
+    const failedPath = await uniquePath(`${abs}.failed`)
+    await fs.rename(abs, failedPath)
+    return failedPath
+  }
 
   async function processFile(file) {
     const abs = path.resolve(file)
     try {
       const metainfo = await fs.readFile(abs)
-      const added = await uploader.addTorrent(metainfo)
+      const added = await uploadWithRetry(metainfo)
       const nameSuffix = added?.name ? ` (torrent: ${added.name})` : ''
       if (archiveDir) {
         const dest = await archiveFile(abs, archiveDir)
@@ -60,8 +95,19 @@ export function startWatcher({
         log(`${stamp()} uploaded ${path.basename(file)} — deleted after upload (no archive dir set)${nameSuffix}`)
       }
     } catch (err) {
-      // Leave the file in the watch folder; the poll failsafe retries it.
-      logError(`${stamp()} failed ${path.basename(file)}: ${err.message}`)
+      if (err.permanent) {
+        // Server answered with a valid HTTP response but rejected the torrent
+        // (e.g. HTTP 200 with result:"error"). Retrying the same bytes will
+        // never help, so quarantine the file instead of looping forever.
+        const failedPath = await markFailed(abs)
+        logError(
+          `${stamp()} failed ${path.basename(file)}: ${err.message} — marked ${path.basename(failedPath)}`,
+        )
+      } else {
+        // Transient error (network timeout, HTTP 5xx, ...): leave the file in
+        // the watch folder; the poll failsafe retries it.
+        logError(`${stamp()} failed ${path.basename(file)}: ${err.message} — will retry on next poll`)
+      }
     } finally {
       inFlight.delete(abs)
     }

@@ -8,6 +8,25 @@ const SESSION_ID_HEADER = 'x-transmission-session-id'
 const MAX_RESPONSE_BYTES = 1_048_576 // 1 MB
 
 /**
+ * Error thrown when the server answers with a well-formed RPC response
+ * whose `result` is not `"success"`. Carries a `permanent` flag so the
+ * watcher can tell "the server rejected this torrent" (permanent — retrying
+ * the same bytes will never help) from "the server/network is unavailable"
+ * (transient — leave the file for the next poll).
+ */
+export class RpcError extends Error {
+  /**
+   * @param {string} message
+   * @param {{ permanent?: boolean }} [opts]
+   */
+  constructor(message, { permanent = false } = {}) {
+    super(message)
+    this.name = 'RpcError'
+    this.permanent = permanent
+  }
+}
+
+/**
  * Build an HTTP Basic `Authorization` header value. Pure function.
  *
  * @param {string} user
@@ -59,7 +78,13 @@ export class TransmissionUploader {
     data = await readJson(res)
     if (data.result === 'success') return pickAdded(data)
 
-    throw new Error(`transmission RPC error (HTTP ${res.statusCode}): ${describeError(data)}`)
+    // A 2xx answer means the server understood the request and rejected the
+    // torrent itself -> permanent. Any other status (4xx/5xx) is a server or
+    // routing problem -> transient, worth retrying on a later poll.
+    const permanent = res.statusCode >= 200 && res.statusCode < 300
+    throw new RpcError(`transmission RPC error (HTTP ${res.statusCode}): ${describeError(data)}`, {
+      permanent,
+    })
   }
 
   /** POST a body, resolving the 409 CSRF challenge once. */

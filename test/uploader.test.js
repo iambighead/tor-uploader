@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { basicAuthHeader, TransmissionUploader } from '../src/uploader.js'
+import { basicAuthHeader, RpcError, TransmissionUploader } from '../src/uploader.js'
 
 function startServer(handler) {
   return new Promise((resolve, reject) => {
@@ -197,6 +197,42 @@ describe('TransmissionUploader', () => {
         uploader.addTorrent(Buffer.from('x')),
         /HTTP 200.*no filename or metainfo specified/,
       )
+    } finally {
+      stopServer(server)
+    }
+  })
+
+  it('flags a 2xx RPC error as permanent', async () => {
+    const server = await startServer(async (req, res) => {
+      await collectBody(req)
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ result: 'error', what: 'bad torrent' }))
+    })
+    try {
+      const uploader = new TransmissionUploader({ url: rpcUrl(server) })
+      await assert.rejects(uploader.addTorrent(Buffer.from('x')), (err) => {
+        assert.ok(err instanceof RpcError)
+        assert.equal(err.permanent, true)
+        return true
+      })
+    } finally {
+      stopServer(server)
+    }
+  })
+
+  it('flags a 5xx RPC error as transient', async () => {
+    const server = await startServer(async (req, res) => {
+      await collectBody(req)
+      res.writeHead(503, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ result: 'error', what: 'service unavailable' }))
+    })
+    try {
+      const uploader = new TransmissionUploader({ url: rpcUrl(server) })
+      await assert.rejects(uploader.addTorrent(Buffer.from('x')), (err) => {
+        assert.ok(err instanceof RpcError)
+        assert.equal(err.permanent, false)
+        return true
+      })
     } finally {
       stopServer(server)
     }

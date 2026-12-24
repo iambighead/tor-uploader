@@ -144,11 +144,11 @@ describe('startWatcher', () => {
     assert.equal(await fs.readFile(path.join(watch, 'notes.txt'), 'utf8'), 'hello')
   })
 
-  it('retries a failed upload on the next poll', async () => {
+  it('retries a transient upload failure within the processing cycle', async () => {
     const watch = await makeTempDir()
     const archive = path.join(watch, 'archive')
     const uploader = makeFakeUploader({ failFirst: true })
-    startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader })
+    startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader, retryBaseMs: 0 })
 
     await fs.writeFile(path.join(watch, 'demo.torrent'), 'bytes')
 
@@ -162,6 +162,71 @@ describe('startWatcher', () => {
     })
 
     assert.equal(uploader.calls.length, 2)
+  })
+
+  it('marks a permanently-rejected torrent as .failed after retries', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const uploader = {
+      calls: [],
+      async addTorrent(buf) {
+        uploader.calls.push(buf)
+        const err = new Error('transmission RPC error (HTTP 200): bad torrent')
+        err.permanent = true
+        throw err
+      },
+    }
+    startTrackedWatcher({ watchDir: watch, archiveDir: archive, uploader, retryBaseMs: 0 })
+
+    await fs.writeFile(path.join(watch, 'demo.torrent'), 'bytes')
+
+    // The file should be renamed to .failed (collision-safe suffix).
+    await waitFor(async () => {
+      try {
+        await fs.access(path.join(watch, 'demo.torrent.failed'))
+        return true
+      } catch {
+        return false
+      }
+    })
+
+    // Original file is gone; uploader was called 3 times (initial + 2 retries).
+    await assert.rejects(fs.access(path.join(watch, 'demo.torrent')))
+    assert.equal(uploader.calls.length, 3)
+    // The .failed file is not a .torrent, so the poll will not re-pick it.
+    await sleep(200)
+    assert.equal(uploader.calls.length, 3)
+  })
+
+  it('leaves a transiently-failed torrent in place for the next poll', async () => {
+    const watch = await makeTempDir()
+    const archive = path.join(watch, 'archive')
+    const uploader = {
+      calls: [],
+      async addTorrent(buf) {
+        uploader.calls.push(buf)
+        throw new Error('connect ECONNREFUSED') // transient: no permanent flag
+      },
+    }
+    // Poll far in the future so only the initial event-driven pass runs.
+    startTrackedWatcher({
+      watchDir: watch,
+      archiveDir: archive,
+      uploader,
+      retryBaseMs: 0,
+      pollMinutes: 1000,
+    })
+
+    await fs.writeFile(path.join(watch, 'demo.torrent'), 'bytes')
+
+    // Wait for the bounded retry loop to exhaust (3 attempts).
+    await waitFor(() => uploader.calls.length >= 3)
+    await sleep(200) // give any stray re-queue a chance to fire
+    assert.equal(uploader.calls.length, 3)
+
+    // File stays put for the next poll; no .failed quarantine.
+    assert.equal(await fs.readFile(path.join(watch, 'demo.torrent'), 'utf8'), 'bytes')
+    await assert.rejects(fs.access(path.join(watch, 'demo.torrent.failed')))
   })
 
   it('processes nothing after stop()', async () => {

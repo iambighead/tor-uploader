@@ -37,6 +37,8 @@ async function uniquePath(dest) {
   }
 }
 
+export { uniquePath }
+
 async function exists(p) {
   try {
     await fs.access(p)
