@@ -85,18 +85,6 @@ export function buildRpcUrl({ scheme = 'http', host, port, path = '/transmission
 export function resolveConfig(argv, env = process.env) {
   const { values } = parseArgs({ args: argv, options: OPTIONS })
 
-  if (values.help) {
-    process.stdout.write(USAGE)
-    process.exitCode = 0
-    return null
-  }
-
-  if (values.version) {
-    process.stdout.write(`tor-uploader ${VERSION}\n`)
-    process.exitCode = 0
-    return null
-  }
-
   const watchDir = values.watch ?? env.TOR_WATCH_DIR
   // An empty --archive "" is treated the same as omitted: normalize to
   // undefined so downstream code has a single "no archive dir" signal.
@@ -108,6 +96,33 @@ export function resolveConfig(argv, env = process.env) {
   const user = values.user ?? env.TOR_RPC_USER ?? null
   const pass = values.pass ?? env.TOR_RPC_PASS ?? null
   const pollRaw = values.poll ?? env.TOR_POLL_MINUTES
+
+  // Validate the arguments that do not depend on the required options first,
+  // so a bad value is reported even when --help / --version is also present
+  // (otherwise those flags would silently swallow the error and exit 0).
+  if ((user === null) !== (pass === null)) {
+    throw new Error('--user and --pass must be supplied together')
+  }
+
+  let pollMinutes = 10
+  if (pollRaw !== undefined) {
+    pollMinutes = Number(pollRaw)
+    if (!Number.isFinite(pollMinutes) || pollMinutes <= 0) {
+      throw new Error(`invalid --poll "${pollRaw}": must be a positive number of minutes`)
+    }
+  }
+
+  if (values.help) {
+    process.stdout.write(USAGE)
+    process.exitCode = 0
+    return null
+  }
+
+  if (values.version) {
+    process.stdout.write(`tor-uploader ${VERSION}\n`)
+    process.exitCode = 0
+    return null
+  }
 
   const missing = []
   if (!watchDir) missing.push('--watch (or TOR_WATCH_DIR)')
@@ -122,18 +137,6 @@ export function resolveConfig(argv, env = process.env) {
   // when an archive dir is set (omitted archive = delete-after-upload).
   if (archiveDir && path.resolve(watchDir) === path.resolve(archiveDir)) {
     throw new Error('--archive must be a different folder than --watch (same folder causes an infinite re-upload loop)')
-  }
-
-  if ((user === null) !== (pass === null)) {
-    throw new Error('--user and --pass must be supplied together')
-  }
-
-  let pollMinutes = 10
-  if (pollRaw !== undefined) {
-    pollMinutes = Number(pollRaw)
-    if (!Number.isFinite(pollMinutes) || pollMinutes <= 0) {
-      throw new Error(`invalid --poll "${pollRaw}": must be a positive number of minutes`)
-    }
   }
 
   return {

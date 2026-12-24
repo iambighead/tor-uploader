@@ -200,6 +200,30 @@ describe('resolveConfig', () => {
     }
   })
 
+  it('--version still rejects a bad --poll instead of exiting 0', () => {
+    assert.throws(() => resolveConfig(['--version', '--poll', 'abc'], {}), /poll/)
+  })
+
+  it('--help still rejects a --user without --pass instead of exiting 0', () => {
+    assert.throws(() => resolveConfig(['--help', '--user', 'admin'], {}), /together/)
+  })
+
+  it('--version with valid extra args still prints and returns null', () => {
+    const original = process.stdout.write
+    let captured = ''
+    process.stdout.write = (chunk) => {
+      captured += chunk
+      return true
+    }
+    try {
+      const result = resolveConfig(['--version', '--poll', '5'], {})
+      assert.equal(result, null)
+      assert.equal(captured, `tor-uploader ${VERSION}\n`)
+    } finally {
+      process.stdout.write = original
+    }
+  })
+
   it('VERSION matches package.json (keeps the version in sync)', () => {
     assert.equal(VERSION, pkg.version)
   })
