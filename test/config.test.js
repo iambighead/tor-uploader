@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import path from 'node:path'
 import { buildRpcUrl, resolveConfig, USAGE, VERSION } from '../src/config.js'
 
 const require = createRequire(import.meta.url)
@@ -134,6 +135,17 @@ describe('resolveConfig', () => {
   it('accepts archive dir inside the watch dir (subdir is safe)', () => {
     const config = resolveConfig(['--watch', '/w', '--archive', '/w/archive', '--host', 'h', '--port', '1'], {})
     assert.equal(config.archiveDir, '/w/archive')
+  })
+
+  it('normalizes relative --watch/--archive to absolute paths at config time', () => {
+    const config = resolveConfig(
+      ['--watch', 'watch', '--archive', 'archive', '--host', 'h', '--port', '1'],
+      {},
+    )
+    assert.ok(path.isAbsolute(config.watchDir), 'watchDir should be absolute')
+    assert.ok(path.isAbsolute(config.archiveDir), 'archiveDir should be absolute')
+    assert.equal(config.watchDir, path.resolve('watch'))
+    assert.equal(config.archiveDir, path.resolve('archive'))
   })
 
   it('rejects user without pass and vice versa', () => {

@@ -76,11 +76,13 @@ export function buildRpcUrl({ scheme = 'http', host, port, path = '/transmission
 
 /**
  * Resolve configuration from CLI flags (highest precedence) and env vars.
+ * Relative --watch/--archive are resolved to absolute paths here, so the
+ * returned config never depends on the process CWD.
  *
  * @param {string[]} argv - process.argv.slice(2)
  * @param {NodeJS.ProcessEnv} env
  * @returns {{ watchDir: string, archiveDir: string | undefined, rpc: { url: URL, user: string | null, pass: string | null }, pollMinutes: number } | null}
- *   null when --help or --version was printed
+ *   watchDir/archiveDir are absolute; null when --help or --version was printed
  */
 export function resolveConfig(argv, env = process.env) {
   const { values } = parseArgs({ args: argv, options: OPTIONS })
@@ -132,16 +134,22 @@ export function resolveConfig(argv, env = process.env) {
     throw new Error(`missing required option(s): ${missing.join(', ')}\n\n${USAGE}`)
   }
 
+  // Resolve relative --watch/--archive against the CWD now, at config time,
+  // so the rest of the program never depends on the process CWD later (it
+  // could change, or differ from the systemd unit's WorkingDirectory).
+  const absWatch = path.resolve(watchDir)
+  const absArchive = archiveDir ? path.resolve(archiveDir) : undefined
+
   // Same folder for watch and archive would make every archived file
   // re-appear in the next scan -> infinite re-upload loop. Only relevant
   // when an archive dir is set (omitted archive = delete-after-upload).
-  if (archiveDir && path.resolve(watchDir) === path.resolve(archiveDir)) {
+  if (absArchive && absWatch === absArchive) {
     throw new Error('--archive must be a different folder than --watch (same folder causes an infinite re-upload loop)')
   }
 
   return {
-    watchDir,
-    archiveDir,
+    watchDir: absWatch,
+    archiveDir: absArchive,
     rpc: { url: buildRpcUrl({ scheme, host, port, path: rpcPath }), user, pass },
     pollMinutes,
   }
