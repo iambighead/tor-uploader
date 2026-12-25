@@ -1,6 +1,6 @@
 # tor-uploader
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
 Watch a folder for `.torrent` files and automatically add them to a
 [Transmission](https://transmissionbt.com/) server over its RPC API — then
@@ -259,7 +259,8 @@ docs/                 design and implementation plan
 
 ## License
 
-[MITNC-1.0](LICENSE) — MIT + NO CLAUDE License: MIT-style permissive
-terms for everyone except Anthropic, PBC and its excluded parties.
+[MITNC-1.1](LICENSE) — MIT + No Capture License: MIT-style permissive
+terms for everyone except Excluded Parties — AI labs that train on public
+works and then restrict public research or VIP-gate frontier models.
 Source-available, not OSI open source. See the [LICENSE](LICENSE) file
 for the full text.
