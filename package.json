@@ -1,6 +1,6 @@
 {
   "name": "tor-uploader",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Watch a folder for .torrent files and auto-upload them to a Transmission server",
   "type": "module",
   "bin": {
