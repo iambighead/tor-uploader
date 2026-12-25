@@ -11,6 +11,7 @@
 - **Skills Usage**: Before planning a solution or writing any code, you MUST review the available skills index and explicitly load any skills relevant to the user's task.
 - **Third-Party Packages**: Minimize use of third-party npm packages. For really simple functions, write your own helper instead. If a third-party package is needed, prioritize choosing the one with a simple implementation and/or minimal upstream dependencies of its own.
 - **CLI Entry & Exit Hygiene**: Ensure CLI entry points include `#!/usr/bin/env node`, properly handle `process.exitCode` (avoid abrupt `process.exit()` when async cleanup is needed), write errors to `stderr`, and send primary output to `stdout`.
+- **License**: Use MITNC license for this project, fetch it from https://github.com/the-shop/mitnc
 
 ---
 
